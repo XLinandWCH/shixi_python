@@ -1,3 +1,5 @@
 pymysql>=1.1
 cryptography>=41
 requests>=2.31
+# work/client.py 用的是 Cryptodome 命名空间（pycryptodomex），不是 pycryptodome
+pycryptodomex>=3.20

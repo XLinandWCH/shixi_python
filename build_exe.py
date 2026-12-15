@@ -93,6 +93,11 @@ def run_pyinstaller():
         "numpy",
         "--exclude-module",
         "PIL",
+        # work/client.py 用到 Cryptodome（pycryptodomex），显式声明避免漏包
+        "--hidden-import",
+        "Cryptodome.Cipher.AES",
+        "--hidden-import",
+        "Cryptodome.Util.Padding",
         os.path.join(ROOT, "main.py"),
     ]
     print("执行：%s" % " ".join(command))
