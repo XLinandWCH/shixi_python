@@ -27,6 +27,15 @@ VERSION_FILE = os.path.join(ROOT, "version.py")
 SECRET_FILE = os.path.join(ROOT, "_build_secret.py")
 
 
+def ensure_utf8_stdout():
+    """Windows 控制台默认是 cp1252，打印中文会直接 UnicodeEncodeError（CI 上必现）。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 def write_build_secret():
     """把构建机上的 Gitee 只读令牌写成模块，随 exe 一起打包。
 
@@ -101,6 +110,7 @@ def make_zip(version):
 
 
 def main():
+    ensure_utf8_stdout()
     parser = argparse.ArgumentParser(description="打包 shixi_python 为 exe")
     parser.add_argument("--version", help="指定版本号，例如 1.0.1")
     parser.add_argument("--keep-build", action="store_true", help="保留 build 中间目录")

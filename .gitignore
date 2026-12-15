@@ -1,0 +1,12 @@
+/dist/
+/build/
+/.venv/
+/.idea/
+/__pycache__/
+*.pyc
+*.pyo
+# 本地用户数据：里面是学生平台密码，绝不能进仓库
+/resource/data/
+/updates/
+# 构建时生成的令牌模块，只随 exe 发布
+/_build_secret.py
