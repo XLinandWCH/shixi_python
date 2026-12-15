@@ -1,0 +1,158 @@
+name: build-windows-exe
+
+# 打包 shixi_python 为单文件 exe，并产出自动更新用的 zip。
+#
+# 触发方式：
+#   1) 仓库 Actions 页面 → build-windows-exe → Run workflow → 填版本号（不要带 v）
+#   2) 推送 tag，例如 git tag v1.0.1 && git push origin v1.0.1
+#
+# 版本号是自动更新的唯一依据：exe 里的 version.py 必须等于 Release 的 tag。
+# 所以这里强制校验「输入版本 = 写入 version.py 的版本 = tag = zip 文件名」，
+# 并且要求新版本必须大于仓库里现有的 version.py，否则客户端不会触发更新。
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号，形如 1.0.1（不要带 v，且必须大于 version.py 当前版本）"
+        required: true
+        default: "1.0.1"
+      prerelease:
+        description: "标记为预发布（客户端会自动跳过预发布）"
+        required: false
+        type: boolean
+        default: false
+      publish:
+        description: "是否创建 GitHub Release"
+        required: false
+        type: boolean
+        default: true
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: "3.11"
+  APP_NAME: shixi_python
+
+jobs:
+  build:
+    name: build windows exe
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: 解析并校验版本号
+        id: ver
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW="${{ inputs.version }}"
+          else
+            RAW="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${RAW#v}"
+
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::版本号必须是 X.Y.Z 形式，当前为「${RAW}」"
+            exit 1
+          fi
+
+          OLD=$(grep -oE '__version__[[:space:]]*=[[:space:]]*"[^"]+"' version.py | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ -z "$OLD" ]; then
+            echo "::error::version.py 里没有读到 __version__"
+            exit 1
+          fi
+          echo "仓库当前版本：$OLD，本次构建：$VERSION"
+
+          NEWEST=$(printf '%s\n%s\n' "$OLD" "$VERSION" | sort -V | tail -n1)
+          if [ "$OLD" = "$VERSION" ] || [ "$NEWEST" != "$VERSION" ]; then
+            echo "::error::版本号必须严格大于仓库里的 $OLD，否则客户端认为没有更新"
+            exit 1
+          fi
+
+          LATEST=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name 2>/dev/null || true)
+          LATEST="${LATEST#v}"
+          if printf '%s' "$LATEST" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "已发布的最新版本：$LATEST"
+            NEWEST=$(printf '%s\n%s\n' "$LATEST" "$VERSION" | sort -V | tail -n1)
+            if [ "$LATEST" = "$VERSION" ] || [ "$NEWEST" != "$VERSION" ]; then
+              echo "::error::已经发布过 $LATEST，本次必须提交更高版本"
+              exit 1
+            fi
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install "pyinstaller>=6.6"
+
+      - name: 打包 exe 与更新包
+        env:
+          # 私有 Gitee 仓库才需要：仓库 Settings → Secrets → SHIXI_GITEE_TOKEN
+          # 公开仓库留空即可，客户端匿名拉 Release
+          SHIXI_GITEE_TOKEN: ${{ secrets.SHIXI_GITEE_TOKEN }}
+        run: python build_exe.py --version "${{ steps.ver.outputs.version }}"
+
+      - name: 校验产物与版本号一致
+        run: |
+          set -euo pipefail
+          V="${{ steps.ver.outputs.version }}"
+          test -f "dist/${APP_NAME}.exe" || { echo "::error::没有生成 ${APP_NAME}.exe"; exit 1; }
+          test -f "dist/${APP_NAME}-${V}.zip" || { echo "::error::没有生成 ${APP_NAME}-${V}.zip"; exit 1; }
+
+          BUILT=$(python -c "import version;print(version.__version__)")
+          if [ "$BUILT" != "$V" ]; then
+            echo "::error::version.py 是 $BUILT，与构建版本 $V 不一致"
+            exit 1
+          fi
+          echo "version.py = $BUILT，zip = ${APP_NAME}-${V}.zip，一致"
+
+          ls -lh dist
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-${{ steps.ver.outputs.version }}-windows
+          path: |
+            dist/*.exe
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: 发布到 Release
+        if: github.event_name == 'push' || inputs.publish
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: ${{ env.APP_NAME }} ${{ steps.ver.outputs.version }}
+          prerelease: ${{ inputs.prerelease || false }}
+          generate_release_notes: true
+          files: |
+            dist/${{ env.APP_NAME }}-${{ steps.ver.outputs.version }}.zip
+            dist/${{ env.APP_NAME }}.exe
