@@ -76,6 +76,12 @@ class SiteClient:
         self.password = str(password)
         self.token = None
         self.session = requests.Session()
+        # 学校平台在校园内网（本机解析到 10.x 地址），不能被系统代理接管：
+        # requests 默认 trust_env=True，会读取 Windows 注册表里的代理（如 Clash 的
+        # 127.0.0.1:7890），把请求丢给外网节点。结果是 TCP 连上了却一直读不到响应，
+        # 20 秒后报 “Read timed out”。这里强制直连平台，忽略系统代理与 .netrc。
+        self.session.trust_env = False
+        self.session.proxies = {}
         self.session.headers.update({"User-Agent": USER_AGENT})
 
     # ---------------- 底层请求 ----------------

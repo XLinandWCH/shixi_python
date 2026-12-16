@@ -29,11 +29,14 @@ PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # ---------------------------------------------------------------- 内置配置
 # 分发用的默认连接串：用户拿到 exe 后无需再配环境变量。
 # 优先级：环境变量 > 程序目录 .env > 下面的默认值。
-DEFAULT_DATABASE_URL = "mysql://shixi:openxlin@193.112.23.199:3306/shixi"
+# 先试本机 3306（SSH 隧道 / 本机 MySQL），不通再退回公网地址。
+DEFAULT_DATABASE_URL = "mysql://shixi:openxlin@127.0.0.1:3306/shixi"
+FALLBACK_DATABASE_URL = "mysql://shixi:openxlin@193.112.23.199:54/shixi"
 
 # 必须与云服务器 shixi_rust/.env 里的 APP_SECRET 完全一致。
 # 不一致会导致「解密失败」；留空则加解密直接报错。
-DEFAULT_APP_SECRET = ""
+# 该值即 /home/ubuntu/shixi/server_03/.../.env 中 APP_SECRET（AES-256 密钥）。
+DEFAULT_APP_SECRET = "2fa8b59d2d9ee113fad7e575e4abefe5ad94202905f34f25916f5516f8926e6a"
 
 _ENV_LOCK = threading.Lock()
 _ENV_LOADED = False
@@ -93,24 +96,40 @@ def _parse_url(url):
     }
 
 
-def _mysql_config():
+# 记住上一次连通的配置，避免每次都先等本地超时
+_CONN_CACHE = {"cfg": None}
+
+
+def _mysql_configs():
+    """按优先级返回可尝试的连接配置列表。"""
     _load_dotenv()
-    url = (
-        os.environ.get("DATABASE_URL")
-        or os.environ.get("MYSQL_URL")
-        or DEFAULT_DATABASE_URL
-    )
+    url = os.environ.get("DATABASE_URL") or os.environ.get("MYSQL_URL")
     if url:
-        return _parse_url(url)
+        return [_parse_url(url)]
     if os.environ.get("MYSQL_HOST") and os.environ.get("MYSQL_USER"):
-        return {
+        return [{
             "host": os.environ["MYSQL_HOST"],
             "port": int(os.environ.get("MYSQL_PORT") or 3306),
             "user": os.environ["MYSQL_USER"],
             "password": os.environ.get("MYSQL_PASSWORD") or "",
             "database": os.environ.get("MYSQL_DATABASE") or "shixi",
-        }
-    raise DBError("未配置数据库：请设置 DATABASE_URL=mysql://用户:密码@主机:3306/shixi")
+        }]
+    configs = []
+    for default in (DEFAULT_DATABASE_URL, FALLBACK_DATABASE_URL):
+        if not default:
+            continue
+        cfg = _parse_url(default)
+        if cfg not in configs:
+            configs.append(cfg)
+    return configs
+
+
+def _mysql_config():
+    """返回首选配置（不真正连库，供 configured() 判断）。"""
+    configs = _mysql_configs()
+    if not configs:
+        raise DBError("未配置数据库：请设置 DATABASE_URL=mysql://用户:密码@主机:3306/shixi")
+    return _CONN_CACHE["cfg"] or configs[0]
 
 
 def configured():
@@ -124,17 +143,32 @@ def configured():
 
 @contextmanager
 def connect():
-    cfg = _mysql_config()
-    try:
-        conn = pymysql.connect(
-            charset="utf8mb4",
-            cursorclass=pymysql.cursors.DictCursor,
-            autocommit=True,
-            connect_timeout=5,
-            **cfg
-        )
-    except pymysql.MySQLError as exc:
-        raise DBError("连接 MySQL 失败：%s" % exc)
+    configs = _mysql_configs()
+    if not configs:
+        raise DBError("未配置数据库：请设置 DATABASE_URL=mysql://用户:密码@主机:3306/shixi")
+    cached = _CONN_CACHE["cfg"]
+    ordered = ([cached] if cached in configs else []) + [
+        cfg for cfg in configs if cfg != cached
+    ]
+    conn = None
+    last_exc = None
+    for cfg in ordered:
+        try:
+            conn = pymysql.connect(
+                charset="utf8mb4",
+                cursorclass=pymysql.cursors.DictCursor,
+                autocommit=True,
+                connect_timeout=3,
+                **cfg
+            )
+        except pymysql.MySQLError as exc:
+            last_exc = exc
+            continue
+        _CONN_CACHE["cfg"] = cfg
+        break
+    if conn is None:
+        tried = ", ".join("%s:%s" % (cfg["host"], cfg["port"]) for cfg in ordered)
+        raise DBError("连接 MySQL 失败：%s（已尝试：%s）" % (last_exc, tried))
     try:
         yield conn
     finally:
