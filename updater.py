@@ -11,7 +11,7 @@
 
 发布新版本有两条途径（详见 UPDATES.md）：
 - 推荐：在 Gitee 创建 Release，tag 形如 ``v1.1.0``，并上传
-  ``shixi_python-1.1.0.zip``（里面是 ``shixi_python.exe``）；
+  ``shixi_python.exe``（不需要 zip，裸 exe 也能直接下载替换）；
 - 备用：仓库根目录放 ``version.json``（含 ``version`` 与 ``file``），
   并把编译好的 exe 一起提交到仓库。
 
@@ -372,7 +372,7 @@ def download_and_stage(info):
     os.makedirs(download_dir, exist_ok=True)
     os.makedirs(_staged_root(), exist_ok=True)
 
-    file_name = info.get("file_name") or "%s-%s.zip" % (APP_NAME, version)
+    file_name = info.get("file_name") or EXE_NAME
     archive_path = os.path.join(download_dir, file_name)
     _download(info["url"], archive_path)
 

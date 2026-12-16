@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""把 shixi_python 打包成单文件 exe，并生成可上传到 Gitee Release 的 zip。
+"""把 shixi_python 打包成单文件 exe（只产出 exe，不再打 zip）。
 
 用法（在 shixi_python 目录下执行）：
 
@@ -7,8 +7,7 @@
     .venv\\Scripts\\python.exe build_exe.py --version 1.0.1 # 指定版本号并写回 version.py
 
 产物：
-    dist\\shixi_python.exe                单文件程序
-    dist\\shixi_python-<版本>.zip         上传到 Gitee Release 的更新包（内含 exe）
+    dist\\shixi_python.exe                单文件程序（直接上传到 Release 即可）
 """
 
 import argparse
@@ -17,7 +16,6 @@ import re
 import shutil
 import subprocess
 import sys
-import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 APP_NAME = "shixi_python"
@@ -104,16 +102,6 @@ def run_pyinstaller():
     subprocess.run(command, cwd=ROOT, check=True)
 
 
-def make_zip(version):
-    exe_path = os.path.join(DIST_DIR, APP_NAME + ".exe")
-    if not os.path.isfile(exe_path):
-        raise SystemExit("未生成 %s" % exe_path)
-    zip_path = os.path.join(DIST_DIR, "%s-%s.zip" % (APP_NAME, version))
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-        archive.write(exe_path, APP_NAME + ".exe")
-    return exe_path, zip_path
-
-
 def main():
     ensure_utf8_stdout()
     parser = argparse.ArgumentParser(description="打包 shixi_python 为 exe")
@@ -130,15 +118,16 @@ def main():
 
     write_build_secret()
     run_pyinstaller()
-    exe_path, zip_path = make_zip(version)
+    exe_path = os.path.join(DIST_DIR, APP_NAME + ".exe")
+    if not os.path.isfile(exe_path):
+        raise SystemExit("未生成 %s" % exe_path)
     if not args.keep_build:
         shutil.rmtree(BUILD_DIR, ignore_errors=True)
 
     print("")
     print("版本：%s" % version)
     print("程序：%s（%.1f MB）" % (exe_path, os.path.getsize(exe_path) / 1024 / 1024))
-    print("更新包：%s（%.1f MB）" % (zip_path, os.path.getsize(zip_path) / 1024 / 1024))
-    print("下一步：把更新包上传到 Gitee Release（tag 用 v%s）" % version)
+    print("下一步：把这个 exe 上传到 Release（tag 用 v%s）即可" % version)
 
 
 if __name__ == "__main__":

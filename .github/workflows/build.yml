@@ -1,6 +1,6 @@
 name: build-windows-exe
 
-# 打包 shixi_python 为单文件 exe，并产出自动更新用的 zip。
+# 打包 shixi_python 为单文件 exe（只产出 exe，不打 zip）。
 #
 # 触发方式：
 #   1) 仓库 Actions 页面 → build-windows-exe → Run workflow → 填版本号（不要带 v）
@@ -115,7 +115,7 @@ jobs:
           pip install -r requirements.txt
           pip install "pyinstaller>=6.6"
 
-      - name: 打包 exe 与更新包
+      - name: 打包 exe
         env:
           # 私有 Gitee 仓库才需要：仓库 Settings → Secrets → SHIXI_GITEE_TOKEN
           # 公开仓库留空即可，客户端匿名拉 Release
@@ -127,14 +127,13 @@ jobs:
           set -euo pipefail
           V="${{ steps.ver.outputs.version }}"
           test -f "dist/${APP_NAME}.exe" || { echo "::error::没有生成 ${APP_NAME}.exe"; exit 1; }
-          test -f "dist/${APP_NAME}-${V}.zip" || { echo "::error::没有生成 ${APP_NAME}-${V}.zip"; exit 1; }
 
           BUILT=$(python -c "import version;print(version.__version__)")
           if [ "$BUILT" != "$V" ]; then
             echo "::error::version.py 是 $BUILT，与构建版本 $V 不一致"
             exit 1
           fi
-          echo "version.py = $BUILT，zip = ${APP_NAME}-${V}.zip，一致"
+          echo "version.py = $BUILT，exe = ${APP_NAME}.exe，一致"
 
           ls -lh dist
 
@@ -144,7 +143,6 @@ jobs:
           name: ${{ env.APP_NAME }}-${{ steps.ver.outputs.version }}-windows
           path: |
             dist/*.exe
-            dist/*.zip
           if-no-files-found: error
           retention-days: 90
 
@@ -157,5 +155,4 @@ jobs:
           prerelease: ${{ inputs.prerelease || false }}
           generate_release_notes: true
           files: |
-            dist/${{ env.APP_NAME }}-${{ steps.ver.outputs.version }}.zip
             dist/${{ env.APP_NAME }}.exe

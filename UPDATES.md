@@ -9,7 +9,7 @@
 ## 工作流程
 
 1. `main.py` 启动 → `updater.start_background_check()` 在后台线程调用 Gitee 接口；
-2. 发现更高版本 → 下载 `shixi_python-<版本>.zip`，解压到
+2. 发现更高版本 → 下载 `shixi_python.exe`（裸 exe，不需要 zip），放到
    `updates/staged/<版本>/`，写入 `updates/pending.json`（不阻塞使用）；
 3. 下次启动 → `updater.apply_pending_update()` 把当前 exe 复制成临时更新进程，
    当前进程立即退出；临时进程等 exe 解锁后覆盖 `shixi_python.exe`（旧文件备份到
@@ -26,7 +26,7 @@
     ├── state.json            # 最近一次检查结果
     ├── pending.json          # 已下载、等待安装的版本
     ├── staged/<版本>/         # 解压后的新程序
-    ├── download/             # 下载的 zip
+    ├── download/             # 下载的更新文件
     ├── backup/<版本>/         # 被替换的旧文件
     └── launch.err            # 新版本启动失败时的错误输出
 ```
@@ -39,11 +39,11 @@
    .\.venv\Scripts\python.exe build_exe.py --version 1.0.1
    ```
 
-   产物：`dist\shixi_python.exe`、`dist\shixi_python-1.0.1.zip`。
+   产物：`dist\shixi_python.exe`（只有一个 exe，不再生成 zip）。
 
 2. 在 <https://gitee.com/xlinna/shixi/releases> 新建 Release：
    - 标签：`v1.0.1`（必须能被程序解析出版本号）
-   - 附件：上传 `dist\shixi_python-1.0.1.zip`
+   - 附件：上传 `dist\shixi_python.exe`
    - 不要把测试版勾成“预发布”，程序会跳过预发布。
 
 3. 老版本程序下次启动就会看到更新，再下一次启动完成替换。
@@ -81,7 +81,7 @@ Release 与 `version.json` 同时存在时取版本号更高的那个。
 .\.venv\Scripts\python.exe build_exe.py --version 1.0.1
 
 # 2. 起模拟接口
-.\.venv\Scripts\python.exe tests\fake_gitee.py dist\shixi_python-1.0.1.zip 1.0.1 18000
+.\.venv\Scripts\python.exe tests\fake_gitee.py dist\shixi_python.exe 1.0.1 18000
 
 # 3. 用环境变量把程序指向模拟接口，启动三次观察：
 $env:SHIXI_GITEE_API = "http://127.0.0.1:18000"
@@ -91,7 +91,7 @@ $env:SHIXI_NO_BROWSER = "1"          # 测试时不弹浏览器
 ```
 
 已验证结果：第一次启动写 `pending.json`；第二次启动后
-`shixi_python.exe` 的 SHA256 与更新包内一致，`updates\update.log` 出现
+`shixi_python.exe` 的 SHA256 与下载到的 exe 一致，`updates\update.log` 出现
 “新版本已启动”，新版本打印 `实习日志填写系统 v1.0.1`。
 
 ## 配置项

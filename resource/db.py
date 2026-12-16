@@ -4,14 +4,17 @@
 明文资产（管理员密码、模型 API Key、学生平台密码）全部收拢到 MySQL，
 本模块负责连接、读写，以及和 Rust 后端一致的 AES-256-GCM 加解密。
 
-连接信息取环境变量，也支持项目根目录的 .env：
+连接信息优先级：环境变量 > 程序目录的 .env > 本文末尾的内置默认值。
     DATABASE_URL=mysql://用户:密码@127.0.0.1:3306/shixi
     APP_SECRET=与后端 shixi_rust 相同的密钥
+
+打包后 .env 放在 exe 同级目录即可，不再需要每个用户去设系统环境变量。
 """
 
 import base64
 import hashlib
 import os
+import sys
 import threading
 import urllib.parse
 from contextlib import contextmanager
@@ -23,12 +26,28 @@ ENC_PREFIX = "enc:v1:"
 NONCE_LEN = 12
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# ---------------------------------------------------------------- 内置配置
+# 分发用的默认连接串：用户拿到 exe 后无需再配环境变量。
+# 优先级：环境变量 > 程序目录 .env > 下面的默认值。
+DEFAULT_DATABASE_URL = "mysql://shixi:openxlin@193.112.23.199:3306/shixi"
+
+# 必须与云服务器 shixi_rust/.env 里的 APP_SECRET 完全一致。
+# 不一致会导致「解密失败」；留空则加解密直接报错。
+DEFAULT_APP_SECRET = ""
+
 _ENV_LOCK = threading.Lock()
 _ENV_LOADED = False
 
 
 class DBError(Exception):
     """连接或配置异常。"""
+
+
+def _app_dir():
+    """程序目录：打包后是 exe 所在目录，源码运行时是 shixi_python 目录。"""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return PROJECT_DIR
 
 
 # ---------------------------------------------------------------- 配置
@@ -40,8 +59,14 @@ def _load_dotenv():
     with _ENV_LOCK:
         if _ENV_LOADED:
             return
-        path = os.path.join(PROJECT_DIR, ".env")
-        if os.path.isfile(path):
+        # 打包后 .env 在 exe 旁边（PyInstaller 的 __file__ 指向临时解包目录，不能拿来找）；
+        # 源码运行时在 shixi_python 目录。两处都尝试，先出现的生效。
+        seen = set()
+        for folder in (_app_dir(), PROJECT_DIR):
+            path = os.path.join(folder, ".env")
+            if path in seen or not os.path.isfile(path):
+                continue
+            seen.add(path)
             with open(path, "r", encoding="utf-8-sig") as handle:
                 for line in handle:
                     line = line.strip()
@@ -55,20 +80,28 @@ def _load_dotenv():
         _ENV_LOADED = True
 
 
+def _parse_url(url):
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("mysql", "mysql+pymysql"):
+        raise DBError("DATABASE_URL 必须是 mysql:// 开头")
+    return {
+        "host": parsed.hostname or "127.0.0.1",
+        "port": parsed.port or 3306,
+        "user": urllib.parse.unquote(parsed.username or ""),
+        "password": urllib.parse.unquote(parsed.password or ""),
+        "database": (parsed.path or "/").lstrip("/") or "shixi",
+    }
+
+
 def _mysql_config():
     _load_dotenv()
-    url = os.environ.get("DATABASE_URL") or os.environ.get("MYSQL_URL")
+    url = (
+        os.environ.get("DATABASE_URL")
+        or os.environ.get("MYSQL_URL")
+        or DEFAULT_DATABASE_URL
+    )
     if url:
-        parsed = urllib.parse.urlparse(url)
-        if parsed.scheme not in ("mysql", "mysql+pymysql"):
-            raise DBError("DATABASE_URL 必须是 mysql:// 开头")
-        return {
-            "host": parsed.hostname or "127.0.0.1",
-            "port": parsed.port or 3306,
-            "user": urllib.parse.unquote(parsed.username or ""),
-            "password": urllib.parse.unquote(parsed.password or ""),
-            "database": (parsed.path or "/").lstrip("/") or "shixi",
-        }
+        return _parse_url(url)
     if os.environ.get("MYSQL_HOST") and os.environ.get("MYSQL_USER"):
         return {
             "host": os.environ["MYSQL_HOST"],
@@ -125,9 +158,12 @@ def _execute(sql, args=None):
 # ---------------------------------------------------------------- 加解密
 def _cipher():
     _load_dotenv()
-    secret = os.environ.get("APP_SECRET") or ""
+    secret = os.environ.get("APP_SECRET") or DEFAULT_APP_SECRET
     if not secret:
-        raise DBError("缺少 APP_SECRET，无法加解密数据库字段")
+        raise DBError(
+            "缺少 APP_SECRET：请把云服务器 shixi_rust/.env 里的 APP_SECRET "
+            "填到本文件 DEFAULT_APP_SECRET（或设置同名环境变量）"
+        )
     key = hashlib.sha256(secret.encode("utf-8")).digest()
     return AESGCM(key)
 

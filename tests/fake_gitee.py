@@ -3,7 +3,7 @@
 
 用法（在 shixi_python 目录下）：
 
-    .venv\\Scripts\\python.exe tests\\fake_gitee.py dist\\shixi_python-1.0.1.zip 1.0.1 18000
+    .venv\\Scripts\\python.exe tests\\fake_gitee.py dist\\shixi_python.exe 1.0.1 18000
 
 然后用环境变量把程序的更新地址指过来：
 
