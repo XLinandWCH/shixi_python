@@ -33,10 +33,11 @@ FIELDS = [
 ]
 USER_FIELDS = [key for key in FIELDS if key != "password"]
 
-_SELECT_USER = (
-    "SELECT account, student_id, name, college, class_name, "
-    "practice_plan_student_id, plan_name, plan_id FROM accounts"
+_SELECT_USER_COLS = (
+    "account, student_id, name, college, class_name, "
+    "practice_plan_student_id, plan_name, plan_id"
 )
+_SELECT_USER = "SELECT " + _SELECT_USER_COLS + " FROM accounts"
 KINDS = ("monthly", "weekly", "daily")
 KIND_NAMES = {"monthly": "月报", "weekly": "周报", "daily": "日报"}
 _LOCK = threading.RLock()
@@ -62,7 +63,10 @@ def get_user(account):
     account = str(account or "").strip()
     if not account:
         return None
-    rows = db._query(_SELECT_USER + ", password_enc FROM accounts WHERE account = %s", (account,))
+    rows = db._query(
+        "SELECT " + _SELECT_USER_COLS + ", password_enc FROM accounts WHERE account = %s",
+        (account,),
+    )
     if not rows:
         return None
     user = _row_to_user(rows[0])
